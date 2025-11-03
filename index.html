@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>マリオメーカー2 フレ戦計画サイト</title>
+<style>
+body { font-family: "Hiragino Kaku Gothic ProN","Meiryo",sans-serif; background:#f7f9fb; margin:0; padding:0; text-align:center; }
+header { background:#fed801; color:#ff0f03; padding:12px; font-size:20px; font-weight:bold; }
+nav { background:#eee; padding:8px; }
+nav button { margin:0 5px; padding:6px 10px; border:none; border-radius:5px; cursor:pointer; }
+button { background:#1e90ff; color:white; border:none; padding:10px 16px; border-radius:6px; margin:5px; font-size:15px; cursor:pointer; }
+button.small { background:gray; }
+input, textarea { padding:8px; margin:5px; width:80%; border-radius:6px; border:1px solid #ccc; }
+.card { background:white; border-radius:8px; box-shadow:0 2px 5px rgba(0,0,0,0.1); margin:10px auto; padding:10px; width:90%; max-width:400px; text-align:left; }
+.card button { font-size:13px; padding:5px 8px; margin-top:5px; }
+.participants { font-size:14px; color:#555; margin:4px 0; }
+.grayed { background:#ccc !important; cursor:default !important; }
+.message { text-align:left; margin:3px 0; }
+.message strong { color:#1e90ff; }
+</style>
+</head>
+<body>
+
+<header>マリオメーカー2 フレ戦計画サイト</header>
+<nav>
+  <button id="homeBtn">ホーム</button>
+  <button id="dmBtn">DM</button>
+  <button id="howtoBtn">使い方</button>
+</nav>
+
+<main id="app"></main>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/12.5.0/firebase-app.js";
+import { getFirestore, collection, doc, setDoc, getDoc, updateDoc, arrayUnion, deleteDoc, getDocs } from "https://www.gstatic.com/firebasejs/12.5.0/firebase-firestore.js";
+
+// --- Firebase設定 ---
+const firebaseConfig = {
+  apiKey: "AIzaSyAP7Y-IDpvrA-L2zfUNSm8Xsce1MJ5emJo",
+  authDomain: "mpvs-with-friends.firebaseapp.com",
+  projectId: "mpvs-with-friends",
+  storageBucket: "mpvs-with-friends.firebasestorage.app",
+  messagingSenderId: "754016733528",
+  appId: "1:754016733528:web:330b934e11cd8b06e57d"
+};
+initializeApp(firebaseConfig);
+const db = getFirestore();
+
+// --- ユーザー情報（localStorageキーを別物に変更） ---
+const LOCAL_KEY = "my_new_site_user";
+let currentUser = localStorage.getItem(LOCAL_KEY) || "";
+
+// --- 初期関数 ---
+function askUserName() {
+  document.getElementById("app").innerHTML = `
+    <h2>ユーザー名を設定してください</h2>
+    <input id="username" placeholder="ユーザー名を入力(今後の変更は一切できません)"><br>
+    <button id="setUserBtn">決定</button>
+  `;
+  document.getElementById("setUserBtn").addEventListener("click", setUserName);
+}
+
+function setUserName() {
+  const nameInput = document.getElementById("username").value.trim();
+  if(!nameInput){ alert("ユーザー名を入力してください。今後の変更はできません。"); return; }
+  currentUser = nameInput;
+  localStorage.setItem(LOCAL_KEY, currentUser);
+  showHome();
+}
+
+// --- ナビボタン登録 ---
+document.getElementById("homeBtn").addEventListener("click", showHome);
+document.getElementById("dmBtn").addEventListener("click", showDMList);
+document.getElementById("howtoBtn").addEventListener("click", showHowto);
+
+// --- ホーム ---
+function showHome() {
+  if(!currentUser){ askUserName(); return; }
+  document.getElementById("app").innerHTML = `
+    <h2>ホーム</h2>
+    <button id="listBtn">フレ戦一覧</button>
+    <button id="createBtn">＋新規フレ戦</button>
+  `;
+  document.getElementById("listBtn").addEventListener("click", showList);
+  document.getElementById("createBtn").addEventListener("click", ()=>showCreate());
+}
+
+// --- フレ戦一覧 ---
+async function showList() {
+  const snapshot = await getDocs(collection(db,"events"));
+  let events = [];
+  snapshot.forEach(docSnap => { events.push({ id: docSnap.id, ...docSnap.data() }); });
+
+  const now = new Date();
+  events = events.filter(ev => {
+    if(!ev.date || !ev.time) return true;
+    return (now - new Date(ev.date + "T" + ev.time)) < 24*60*60*1000*2;
+  });
+  events.sort((a,b)=> new Date(a.date + "T" + a.time) - new Date(b.date + "T" + b.time));
+
+  let html = `<h2>フレ戦一覧</h2>`;
+  if(events.length===0) html += `<p>まだ予定はありません。</p>`;
+
+  events.forEach(ev=>{
+    const owner = ev.owner;
+    const participants = ev.participants || [];
+    const eventTime = (ev.date && ev.time) ? new Date(ev.date + "T" + ev.time) : null;
+    const isPast = eventTime ? (eventTime < now) : false;
+
+    html += `<div class="card" style="${isPast?'opacity:0.6;':''}">
+      <strong>${ev.title}</strong><br>
+      🕒 開催時刻: ${ev.date || '未設定'} ${ev.time || ''}<br>
+      👤 作成者: ${owner || '不明'}<br>
+      <div class="participants">参加希望者: ${participants.join(", ") || "なし"}</div>
+      <p>${ev.desc || ''}</p>`;
+
+    if(owner===currentUser){
+      html += `<button onclick="editEvent('${ev.id}')" ${isPast?'class="grayed" disabled':''}>編集</button>
+               <button onclick="deleteEvent('${ev.id}')" ${isPast?'class="grayed" disabled':''}>削除</button>`;
+    }
+
+    if(!isPast && owner!==currentUser){
+      const participantCount = participants.length;
+      if(participants.includes(currentUser)){
+        html += `<button onclick="cancelJoin('${ev.id}')">❌ 参加取消 (${participantCount}/3)</button>`;
+      } else if(participantCount<3){
+        html += `<button onclick="joinEvent('${ev.id}')">✅ 参加希望 (${participantCount}/3)</button>`;
+      } else {
+        html += `<button disabled style="background:gray; cursor:default;">定員に達しました (3/3)</button>`;
+      }
+    }
+
+    html += `</div>`;
+  });
+
+  html += `<br><button onclick="showCreate()">＋新規フレ戦</button><br>`;
+  document.getElementById("app").innerHTML = html;
+}
+
+// --- 新規作成 / 編集 ---
+function showCreate(id=null){
+  if(id===null){
+    const now = new Date();
+    const yyyy = now.getFullYear();
+    const mm = String(now.getMonth()+1).padStart(2,'0');
+    const dd = String(now.getDate()).padStart(2,'0');
+    const hh = String(now.getHours()).padStart(2,'0');
+    const min = String(now.getMinutes()).padStart(2,'0');
+    document.getElementById("app").innerHTML = `
+      <h2>＋フレ戦作成</h2>
+      <input id="title" placeholder="タイトル"><br>
+      <textarea id="desc" placeholder="説明（任意）"></textarea><br>
+      <input type="date" id="date" value="${yyyy}-${mm}-${dd}"><br>
+      <input type="time" id="time" value="${hh}:${min}"><br>
+      <button id="createBtnConfirm">作成</button>
+      <button class="small" onclick="showList()">戻る</button>
+    `;
+    document.getElementById("createBtnConfirm").addEventListener("click", confirmCreate);
+  } else { loadEventForEdit(id); }
+}
+
+async function loadEventForEdit(id){
+  const evSnap = await getDoc(doc(db,"events",id));
+  if(!evSnap.exists()){ alert("フレ戦が見つかりません"); return; }
+  const ev = evSnap.data();
+  document.getElementById("app").innerHTML = `
+    <h2>＋フレ戦編集</h2>
+    <input id="title" placeholder="タイトル" value="${ev.title}" disabled><br>
+    <textarea id="desc" placeholder="説明（任意）">${ev.desc || ''}</textarea><br>
+    <input type="date" id="date" value="${ev.date || ''}"><br>
+    <input type="time" id="time" value="${ev.time || ''}"><br>
+    <button id="editBtnConfirm">更新</button>
+    <button class="small" onclick="showList()">戻る</button>
+  `;
+  document.getElementById("editBtnConfirm").addEventListener("click", ()=>confirmEdit(id));
+}
+
+// --- 作成・編集 ---
+async function confirmCreate(){
+  const title = document.getElementById("title").value.trim();
+  const desc = document.getElementById("desc").value.trim();
+  const date = document.getElementById("date").value;
+  const time = document.getElementById("time").value;
+  if(!title||!date||!time){ alert("すべて入力してください"); return; }
+
+  const evRef = doc(db,"events",title);
+  const evSnap = await getDoc(evRef);
+  if(evSnap.exists()){ alert("同じタイトルのフレ戦が既に存在します"); return; }
+
+  await setDoc(evRef,{title,desc,date,time,owner:currentUser,participants:[]});
+  showList();
+}
+
+async function confirmEdit(id){
+  const desc = document.getElementById("desc").value.trim();
+  const date = document.getElementById("date").value;
+  const time = document.getElementById("time").value;
+  if(!date||!time){ alert("日付と時間を入力してください"); return; }
+  await updateDoc(doc(db,"events",id),{desc,date,time});
+  showList();
+}
+
+// --- 削除 ---
+async function deleteEvent(id){
+  if(confirm("このフレ戦を削除しますか？")){
+    await deleteDoc(doc(db,"events",id));
+    showList();
+  }
+}
+
+// --- 参加 / キャンセル ---
+async function joinEvent(id){
+  const evRef = doc(db,"events",id);
+  const evSnap = await getDoc(evRef);
+  if(!evSnap.exists()) return;
+  const ev = evSnap.data();
+  const participants = ev.participants || [];
+  if(participants.includes(currentUser)){ alert("すでに参加希望済み"); return; }
+  if(participants.length>=3){ alert("定員に達しています"); return; }
+  await updateDoc(evRef,{participants: arrayUnion(currentUser)});
+  showList();
+}
+
+async function cancelJoin(id){
+  const evRef = doc(db,"events",id);
+  const evSnap = await getDoc(evRef);
+  if(!evSnap.exists()) return;
+  const ev = evSnap.data();
+  const participants = ev.participants || [];
+  const newParticipants = participants.filter(p=>p!==currentUser);
+  await updateDoc(evRef,{participants: newParticipants});
+  showList();
+}
+
+// --- DM機能 ---
+async function showDM(title){
+  const dmRef = doc(db,"DM",title);
+  const dmSnap = await getDoc(dmRef);
+  let messages = [];
+  if(dmSnap.exists()){ messages = dmSnap.data().messages || []; }
+
+  let html = `<h2>💬 ${title} のDM</h2>
+    <div id="messageArea" style="max-height:300px; overflow-y:auto; text-align:left; border:1px solid #ccc; padding:5px; margin:5px;">`;
+
+  messages.sort((a,b)=>a.timestamp-b.timestamp);
+  messages.forEach(msg=>{ html += `<div class="message"><strong>${msg.user}:</strong> ${msg.text}</div>`; });
+  html += `</div>
+    <input id="dmInput" placeholder="メッセージ入力">
+    <button id="sendDMBtn">送信</button>
+    <button onclick="scrollToBottom()">追従</button><br>
+    <button class="small" onclick="showList()">フレ戦一覧に戻る</button>`;
+
+  document.getElementById("app").innerHTML = html;
+  document.getElementById("sendDMBtn").addEventListener("click", ()=>sendDM(title));
+
+  setTimeout(()=>scrollToBottom(), 50);
+}
+
+async function sendDM(title){
+  const input = document.getElementById("dmInput");
+  let text = input.value.trim();
+  if(!text) return;
+
+  const dmRef = doc(db,"DM",title);
+  const dmSnap = await getDoc(dmRef);
+  let messages = [];
+  if(dmSnap.exists()){ messages = dmSnap.data().messages || []; }
+  messages.push({user:currentUser,text,timestamp:Date.now()});
+  await setDoc(dmRef,{messages},{merge:true});
+
+  showDM(title);
+}
+
+// --- DM一覧 ---
+async function showDMList(){
+  const snapshot = await getDocs(collection(db,"events"));
+  let events = [];
+  snapshot.forEach(docSnap => { events.push({id:docSnap.id,...docSnap.data()}); });
+  let html = `<h2>💬 DM一覧</h2>`;
+  const accessible = events.filter(ev=>{
+    const parts = ev.participants || [];
+    return parts.includes(currentUser) || ev.owner===currentUser;
+  });
+  if(accessible.length===0) html+=`<p>参加可能なフレ戦DMはありません。</p>`;
+  accessible.forEach(ev=>{ html+=`<button onclick="showDM('${ev.title}')">${ev.title}</button><br>`; });
+  html+=`<button class="small" onclick="showHome()">ホームに戻る</button>`;
+  document.getElementById("app").innerHTML = html;
+}
+
+// --- 追従 ---
+function scrollToBottom(){
+  const area = document.getElementById("messageArea");
+  if(area) area.scrollTop = area.scrollHeight;
+}
+
+// --- 使い方 ---
+function showHowto(){
+  document.getElementById("app").innerHTML = `<h2>このサイトの使い方</h2>
+<div class="card"> <p>ようこそマリオメーカー2フレ戦計画サイトへ！<br><br>
+  -はじめに-<br><br>
+  当サイトの管理者は Ncp/Knpシャケ です。ご質問等は私のX(Salmon_SMM2)のDMにてお願いいたします。今後このサイトは更新致しません。<br><br>
+  -ユーザー名について-<br><br>
+  初めて当サイトをご利用になる場合は、ユーザー名をご登録お願いします。今後一切ユーザー名の変更ができません。<br><br>
+  -フレ戦一覧について-<br><br>
+  フレ戦の予定は、フレ戦開催後のものはグレー、開催前のものは青で表示されます。参加希望の定員は3人までです。<br><br>
+  -＋新規フレ戦について-<br><br>
+  ＋新規フレ戦ボタンで作成が可能です。編集・削除もできます。<br><br>
+  -DMについて-<br><br>
+  作成したフレ戦または参加希望したフレ戦でグループチャットできます。秩序を守って楽しみましょう。</p> </div>`;
+}
+
+// --- 初期表示 ---
+if(!currentUser){ askUserName(); } else { showHome(); }
+
+// ----- モジュールスコープ関数をグローバルに公開 -----
+window.showHome = showHome;
+window.showList = showList;
+window.showCreate = showCreate;
+window.editEvent = loadEventForEdit;
+window.deleteEvent = deleteEvent;
+window.joinEvent = joinEvent;
+window.cancelJoin = cancelJoin;
+window.showDM = showDM;
+window.showDMList = showDMList;
+window.showHowto = showHowto;
+window.scrollToBottom = scrollToBottom;
+
+</script>
+</body>
+</html>
